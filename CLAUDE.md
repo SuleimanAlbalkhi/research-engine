@@ -13,11 +13,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 pip install -r requirements.txt
 
 # 2. Configure
-cp .env.example .env   # defaults: Ollama (qwen3:8b) + DuckDuckGo
+cp .env.example .env   # defaults: Ollama (qwen3.5:4b-q4_K_M) + DuckDuckGo
 
 # 3. If using Ollama (default), start the server and pull the model
 ollama serve
-ollama pull qwen3:8b
+ollama pull qwen3.5:4b-q4_K_M
 
 # 4. Run
 python run.py

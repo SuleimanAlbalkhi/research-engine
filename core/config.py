@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     # LLM
     llm_provider: Literal["ollama", "openai"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen3:8b"
+    ollama_model: str = "qwen3.5:4b-q4_K_M"
     ollama_num_gpu: int = 0  # 0 = CPU only; set in .env for partial GPU offload
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
