@@ -6,6 +6,7 @@ import pytest
 
 from core.constants import MAX_LOOP_COUNT
 from core.nodes import (
+    _filter_new_queries,
     _queries_for_depth,
     evaluator_node,
     finalizer_node,
@@ -50,3 +51,29 @@ def test_finalizer_appends_metadata() -> None:
     )
     assert out["final_report"].startswith("# Draft")
     assert "Confidence Score: 0.80 | Loops: 2 | Sources: 2" in out["final_report"]
+
+
+def test_researcher_skips_urls_already_in_state(fake_search) -> None:
+    fake_search.urls = {"q": ["https://known.example/a/", "https://fresh.example"]}
+    state = {
+        "validated_search_queries": ["q"],
+        "retrieved_docs": [{"query": "old", "url": "https://known.example/a", "content": "x"}],
+    }
+
+    out = researcher_node(state)
+
+    assert [d["url"] for d in out["retrieved_docs"]] == ["https://fresh.example"]
+    assert out["used_queries"] == ["q"]
+
+
+def test_researcher_counts_no_results_as_failure(fake_search) -> None:
+    fake_search.urls = {"q": []}
+
+    with pytest.raises(RuntimeError, match="All 1 queries failed"):
+        researcher_node({"validated_search_queries": ["q"]})
+
+
+def test_filter_new_queries_ignores_case_whitespace_and_batch_repeats() -> None:
+    assert _filter_new_queries(
+        ["Old  Query", "new one", "NEW ONE", " ", "other"], used=["old query"]
+    ) == ["new one", "other"]

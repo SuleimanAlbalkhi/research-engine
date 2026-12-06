@@ -37,6 +37,7 @@ def test_search_queries_rejects_invalid(payload: dict) -> None:
         {"confidence_score": "high", "reasoning": "r"},
         {"reasoning": "r"},  # missing score
         {"confidence_score": 0.5},  # missing reasoning
+        {"confidence_score": 0.5, "reasoning": "r", "knowledge_gaps": "not a list"},
     ],
 )
 def test_evaluator_rejects_invalid(payload: dict) -> None:
@@ -75,3 +76,11 @@ def test_valid_outputs_are_accepted() -> None:
     EvaluatorOutput(confidence_score=1.0, reasoning="r")
     out = SynthesizerOutput(sections=[SECTION], key_findings=["a", "b", "c"])
     assert out.sources == []
+
+
+def test_knowledge_gaps_default_empty_blanks_dropped_and_capped() -> None:
+    assert EvaluatorOutput(confidence_score=0.5, reasoning="r").knowledge_gaps == []
+    out = EvaluatorOutput(
+        confidence_score=0.5, reasoning="r", knowledge_gaps=[" ", "g1", "g2 ", *"abcdef"]
+    )
+    assert out.knowledge_gaps == ["g1", "g2", "a", "b", "c"]

@@ -42,3 +42,10 @@ class EvaluatorOutput(BaseModel):
     confidence_score: float = Field(ge=0.0, le=1.0, description="A confidence score between 0 and 1 indicating the evaluator's confidence in the quality of the draft report.")
     reasoning: str = Field(description="Constructive feedback on how to improve the draft report.")
     improvement_suggestions: list[str] = Field(default_factory=list, description="A list of specific suggestions for improving the draft report.")
+    knowledge_gaps: list[str] = Field(default_factory=list, description="Up to 5 short descriptions of missing facts or aspects that further web searches could fill.")
+
+    @field_validator("knowledge_gaps")
+    @classmethod
+    def clean_knowledge_gaps(cls, v: list[str]) -> list[str]:
+        # Drop blanks and keep at most 5, instead of failing the whole evaluation.
+        return [g.strip() for g in v if g.strip()][:5]

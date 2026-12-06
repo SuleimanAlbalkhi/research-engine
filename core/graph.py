@@ -12,6 +12,7 @@ from core.nodes import (
     finalizer_node,
     human_review_node,
     planner_node,
+    replanner_node,
     researcher_node,
     synthesizer_node,
 )
@@ -34,11 +35,19 @@ def _route_after_evaluator(state: ResearchState) -> str:
         logger.info(
             "Routing → retry (score=%.2f, loop=%d)", score, loops
         )
-        return "researcher"
+        return "replanner"
 
     logger.info(
         "Routing → finalize (score=%.2f, loop=%d)", score, loops
     )
+    return "finalizer"
+
+
+def _route_after_replanner(state: ResearchState) -> str:
+    """Searches again only if the replanner produced at least one new query."""
+    if state.get("validated_search_queries"):
+        return "researcher"
+    logger.info("Routing → finalize (no new queries to search)")
     return "finalizer"
 
 
@@ -63,6 +72,7 @@ def build_graph(checkpointer: object | None = None) -> StateGraph:
     builder.add_node("researcher",   researcher_node)
     builder.add_node("synthesizer",  synthesizer_node)
     builder.add_node("evaluator",    evaluator_node)
+    builder.add_node("replanner",    replanner_node)
     builder.add_node("finalizer",    finalizer_node)
 
     # ── Deterministic edges ───────────────────────────────────────────────────
@@ -77,6 +87,16 @@ def build_graph(checkpointer: object | None = None) -> StateGraph:
     builder.add_conditional_edges(
         source="evaluator",
         path=_route_after_evaluator,
+        path_map={
+            "replanner": "replanner",
+            "finalizer": "finalizer",
+        },
+    )
+
+    # ── Conditional edge from replanner (retry path, no human review) ───────
+    builder.add_conditional_edges(
+        source="replanner",
+        path=_route_after_replanner,
         path_map={
             "researcher": "researcher",
             "finalizer":  "finalizer",

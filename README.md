@@ -11,14 +11,17 @@ A LangGraph agent that transforms a topic into a sourced research report — wit
 ## Architecture
 
 ```
-START → planner → human_review → researcher → synthesizer → evaluator → ┐
-                                      ▲                                  │
-                                      └──────── retry ───────────────────┤ (conditional)
-                                                                         │
-                                                          finalizer → END┘
+START → planner → human_review → researcher → synthesizer → evaluator
+                                     ▲                          │
+                                     │ new queries              │ score < MIN_CONFIDENCE_SCORE
+                                     │                          │ and loop_count < MAX_LOOP_COUNT
+                                     └─────── replanner ◄───────┤
+                                                  │ no new      │ otherwise
+                                                  │ queries     ▼
+                                                  └───────────► finalizer → END
 ```
 
-Two design decisions worth noting. `retrieved_docs` in the shared state uses an `Annotated[List, operator.add]` reducer rather than a plain overwrite — this means every retry iteration appends its search results to the previous ones instead of discarding them. Note that a retry re-runs the same validated queries, so the added results often overlap with what is already there. `MIN_CONFIDENCE_SCORE` and `MAX_LOOP_COUNT` live in `core/constants.py` as the single source of truth; both the router in `graph.py` and the guard in `evaluator_node` import from there, so there is no risk of the two diverging.
+Two design decisions worth noting. `retrieved_docs` in the shared state uses an `Annotated[list, operator.add]` reducer rather than a plain overwrite, so evidence accumulates across retries. Each retry searches for something new: the evaluator names the knowledge gaps in the draft, the replanner turns them into new queries and drops any query that was already used, and the researcher skips URLs it has already retrieved. `MIN_CONFIDENCE_SCORE` and `MAX_LOOP_COUNT` live in `core/constants.py` as the single source of truth; both the router in `graph.py` and the guard in `evaluator_node` import from there, so there is no risk of the two diverging.
 
 ---
 
@@ -48,7 +51,7 @@ research-engine/
 ├── core/
 │   ├── state.py                # ResearchState TypedDict — the shared whiteboard
 │   ├── graph.py                # StateGraph wiring and conditional routing
-│   ├── nodes.py                # All six node functions
+│   ├── nodes.py                # All seven node functions
 │   ├── providers.py            # LLM and search tool factories (lru_cache, abstract types)
 │   ├── config.py               # pydantic-settings Settings class, get_settings() singleton
 │   └── constants.py            # MIN_CONFIDENCE_SCORE and MAX_LOOP_COUNT
@@ -93,7 +96,7 @@ ruff check .
 pytest
 ```
 
-The tests replace the LLM and the search tool with scripted fakes, so they run offline and need neither Ollama nor an API key. They cover the routing after the evaluator (retry below `MIN_CONFIDENCE_SCORE`, stop at `MAX_LOOP_COUNT`), full graph runs through the human-review interrupt, evidence accumulation across retries, isolation of failed search queries, and rejection of malformed LLM outputs by the Pydantic schemas. They do not test the quality of real LLM output. GitHub Actions runs ruff and pytest on every push.
+The tests replace the LLM and the search tool with scripted fakes, so they run offline and need neither Ollama nor an API key. They cover the routing after the evaluator (retry below `MIN_CONFIDENCE_SCORE`, stop at `MAX_LOOP_COUNT`), full graph runs through the human-review interrupt, new queries on every retry, de-duplication of queries and URLs, isolation of failed search queries, normalization of DuckDuckGo and Tavily results, opt-in tracing, and rejection of malformed LLM outputs by the Pydantic schemas. They do not test the quality of real LLM output. GitHub Actions runs ruff and pytest on every push.
 
 ---
 
@@ -105,7 +108,7 @@ After the planner generates search queries, the graph calls LangGraph's `interru
 
 ## Self-Correction Loop
 
-After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes structured improvement suggestions back to state. The router then sends the graph back to the researcher if `confidence_score < 0.7` and `loop_count < 3`; otherwise it routes to the finalizer. There are two exit conditions: the draft reaches acceptable quality, or the loop cap is hit as a hard safety net. On each retry the synthesizer receives the previous evaluator feedback and is explicitly asked to address it.
+After synthesis, the evaluator scores the draft from 0.0 to 1.0 and returns improvement suggestions plus a short list of knowledge gaps (at most five). If `confidence_score < 0.7` and `loop_count < 3`, the graph goes to the replanner, which turns the gaps into new search queries. Queries that were already searched are removed (ignoring case and whitespace); if none are left, the graph finalizes instead of searching again. The researcher stores each hit with its URL and skips URLs that are already in `retrieved_docs`, and the synthesizer keeps only URLs that were actually retrieved, each once, in the report's sources. Retry queries are logged but not sent back through human review. The loop ends when the draft reaches the threshold, when no new queries remain, or when the loop cap is hit. On each retry the synthesizer also receives the previous evaluator feedback and is asked to address it.
 
 ---
 

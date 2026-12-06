@@ -6,7 +6,7 @@ import pytest
 
 from core.config import get_settings
 from core.nodes import researcher_node
-from core.providers import get_llm, get_search_tool
+from core.providers import get_llm, get_search_tool, normalize_search_results
 
 
 @pytest.fixture(autouse=True)
@@ -103,3 +103,36 @@ def test_ollama_num_gpu_unset_leaves_choice_to_ollama(
 
     assert llm.num_gpu is None
     assert "num_gpu" not in (llm._chat_params([]).get("options") or {})
+
+
+def test_duckduckgo_factory_returns_list_output(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from langchain_community.tools import DuckDuckGoSearchResults
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SEARCH_PROVIDER", "duckduckgo")
+
+    tool = get_search_tool()
+
+    assert isinstance(tool, DuckDuckGoSearchResults)
+    assert tool.output_format == "list"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (  # DuckDuckGoSearchResults(output_format="list")
+            [{"link": "https://d.example", "title": "D", "snippet": "s"}],
+            [{"url": "https://d.example", "title": "D", "content": "s"}],
+        ),
+        (  # TavilySearch
+            FAKE_RESPONSE,
+            [{"url": "https://t.example", "title": "T", "content": "snippet"}],
+        ),
+        ("plain text", [{"url": None, "title": "", "content": "plain text"}]),
+        ("   ", []),
+        ([{"title": "empty"}, "junk"], []),
+        (None, []),
+    ],
+)
+def test_normalize_search_results(raw, expected) -> None:
+    assert normalize_search_results(raw) == expected

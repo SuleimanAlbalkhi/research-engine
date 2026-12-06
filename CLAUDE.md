@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-`research-engine` is a LangGraph agent that turns a topic into a sourced research report. A linear pipeline plans search queries, pauses for human approval, searches the web in parallel, synthesizes a draft, then self-corrects in a scored evaluate→retry loop before finalizing. LLM and search backends are swappable (local Ollama or OpenAI; DuckDuckGo or Tavily) via `.env`.
+`research-engine` is a LangGraph agent that turns a topic into a sourced research report. A pipeline plans search queries, pauses for human approval, searches the web in parallel, synthesizes a draft, then self-corrects in a scored evaluate→replan→research loop before finalizing. LLM and search backends are swappable (local Ollama or OpenAI; DuckDuckGo or Tavily) via `.env`.
 
 ## Running it
 
@@ -35,28 +35,34 @@ The entire workflow is a single compiled `StateGraph`. The three cross-file conc
 
 **Required inputs** (must be passed to `graph.invoke()`): `topic`, `persona`, `search_depth`, `output_format`.
 
-**Reducer:** `retrieved_docs` is `Annotated[List, operator.add]` — the researcher's results are *appended*, not replaced, so evidence accumulates across retry loops. Do not change this to an overwrite.
+**Reducers:** `retrieved_docs` and `used_queries` are `Annotated[list, operator.add]` — the researcher's results and the queries it ran are *appended*, not replaced, so evidence accumulates across retry loops and the replanner can avoid repeated queries. Do not change these to an overwrite. Each `retrieved_docs` entry is one search hit `{query, url, title, content}`; URLs are unique.
 
 ### 2. The graph pipeline (`core/graph.py`, `core/nodes.py`)
 
 ```
-START → planner → human_review → researcher → synthesizer → evaluator → ┐
-                                      ▲                                  │
-                                      └──────── retry ───────────────────┤ (conditional)
-                                                                         │
-                                                          finalizer → END┘
+START → planner → human_review → researcher → synthesizer → evaluator
+                                     ▲                          │
+                                     │ new queries              │ score < MIN_CONFIDENCE_SCORE
+                                     │                          │ and loop_count < MAX_LOOP_COUNT
+                                     └─────── replanner ◄───────┤
+                                                  │ no new      │ otherwise
+                                                  │ queries     ▼
+                                                  └───────────► finalizer → END
 ```
 
 | Node | Reads | Writes |
 |---|---|---|
 | `planner_node` | `topic`, `persona`, `search_depth` | `search_queries` |
 | `human_review_node` | `search_queries` | `validated_search_queries` |
-| `researcher_node` | `validated_search_queries` | `retrieved_docs` (appended) |
-| `synthesizer_node` | `retrieved_docs`, `topic`, `persona`, `output_format`, `feedback` (optional) | `draft`, `sources` |
-| `evaluator_node` | `draft`, `sources`, `topic`, `persona`, `search_depth`, `loop_count` | `confidence_score`, `feedback`, `loop_count` |
+| `researcher_node` | `validated_search_queries`, `retrieved_docs` | `retrieved_docs` (new URLs only, appended), `used_queries` (appended) |
+| `synthesizer_node` | `retrieved_docs`, `topic`, `persona`, `output_format`, `feedback` (optional) | `draft`, `sources` (retrieved URLs only, unique) |
+| `evaluator_node` | `draft`, `sources`, `topic`, `persona`, `search_depth`, `loop_count` | `confidence_score`, `feedback`, `knowledge_gaps`, `loop_count` |
+| `replanner_node` | `topic`, `persona`, `search_depth`, `knowledge_gaps`, `feedback`, `used_queries` | `validated_search_queries` (new queries only; may be empty) |
 | `finalizer_node` | `draft`, `confidence_score`, `loop_count`, `sources` | `final_report` |
 
-`_queries_for_depth` in `nodes.py` maps `search_depth` 1–5 → 2/3/5/7/10 queries. The researcher runs all queries concurrently with `ThreadPoolExecutor(max_workers=5)`; individual query failures are isolated and dropped; it only raises if *every* query fails.
+`_queries_for_depth` in `nodes.py` maps `search_depth` 1–5 → 2/3/5/7/10 queries. The researcher runs all queries concurrently with `ThreadPoolExecutor(max_workers=5)`; individual query failures are isolated and dropped; it only raises if *every* query fails or returns nothing. Raw tool output is converted to hits by `normalize_search_results` in `core/providers.py` (DuckDuckGo list format, Tavily dict format, plain strings).
+
+Routing: `_route_after_evaluator` sends a low-scoring draft to `replanner` (or to `finalizer` at the loop cap); `_route_after_replanner` goes to `researcher` only if there are new queries, otherwise to `finalizer`. The retry path does not pass through `human_review`.
 
 On retry, `synthesizer_node` detects `feedback` in state and injects the evaluator's critique into the prompt so the new draft explicitly addresses the previous shortcomings.
 
@@ -83,7 +89,7 @@ Every invocation requires a `thread_id` in the config because HITL depends on ch
 
 - `core/config.py` — `Settings` (pydantic-settings) loads `.env`. `get_settings()` is an `lru_cache` singleton; a `model_validator` enforces that the required API key is present for the chosen provider. Call `get_settings.cache_clear()` after patching env in tests.
 - `core/providers.py` — `get_llm()` / `get_search_tool()` are `lru_cache` factories returning `BaseChatModel` / `BaseTool`. Provider packages are imported lazily inside the factories. **Nodes depend only on these factories and the abstract return types — never import a concrete provider class in a node.**
-- Optional LangSmith tracing: set `LANGCHAIN_TRACING_V2=true` and `LANGSMITH_API_KEY` in `.env`.
+- Optional LangSmith tracing: set `LANGCHAIN_TRACING_V2=true` and `LANGSMITH_API_KEY` in `.env`. `build_graph()` calls `configure_tracing()`, which exports them to `os.environ`; without a key tracing stays off.
 
 ### Structured outputs (`schemas/output_schemas.py`)
 
