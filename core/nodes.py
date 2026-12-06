@@ -380,13 +380,18 @@ def finalizer_node(state: ResearchState) -> dict:
 
 def human_review_node(state: ResearchState) -> dict:
     """
-    HITL breakpoint: pauses the graph and hands queries to the UI.
-    Resumes once the user has validated the queries in Streamlit.
+    HITL breakpoint: pauses the graph via interrupt() and hands the planner's
+    queries to the caller (in run.py: printed to the terminal, where the user
+    approves them with Enter or types comma-separated replacements).
+    The graph resumes when the caller invokes it again with
+    Command(resume={"validated_search_queries": [...]}) on the same thread_id.
+    If the resume payload lacks that key, the planner's queries are used.
 
     Reads:   search_queries
     Writes:  validated_search_queries
     """
-    # interrupt() pauses here. The dict payload is visible to the UI.
+    # interrupt() pauses here. The dict payload is returned to the caller
+    # under "__interrupt__".
     # graph.invoke(Command(resume={...}), config) resumes the graph.
     approved: dict = interrupt({
         "search_queries": state["search_queries"],
