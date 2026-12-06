@@ -4,7 +4,7 @@ A LangGraph agent that transforms a topic into a sourced research report — wit
 
 **Suleiman Albalkhi** · AI Engineering & Process Automation
 
-[![CI](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-latest-green)
+[![CI](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-latest-green) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 ---
 
