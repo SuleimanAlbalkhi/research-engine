@@ -87,6 +87,10 @@ def researcher_node(state: ResearchState) -> dict:
         start = time.perf_counter()
         try:
             content = search_tool.invoke(query)
+            # Some tools (e.g. TavilySearch) report API errors as {"error": ...}
+            # instead of raising; treat that as a failed query.
+            if isinstance(content, dict) and content.get("error"):
+                raise RuntimeError(str(content["error"]))
             return {
                 "query": query,
                 "content": content,

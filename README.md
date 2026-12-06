@@ -28,7 +28,7 @@ Two design decisions worth noting. `retrieved_docs` in the shared state uses an 
 |---|---|
 | Agent orchestration | LangGraph `StateGraph` |
 | LLM backends | Ollama (local) · OpenAI |
-| Search backends | DuckDuckGo · Tavily (currently broken) |
+| Search backends | DuckDuckGo · Tavily |
 | Structured outputs | Pydantic v2 + `with_structured_output` |
 | Checkpointing (HITL) | LangGraph `MemorySaver` / `SqliteSaver` / `PostgresSaver` |
 | Config | pydantic-settings (`.env`) |
@@ -120,7 +120,7 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 | `OPENAI_API_KEY` | — | Required when `LLM_PROVIDER=openai` |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model name |
 | `SEARCH_PROVIDER` | `duckduckgo` | Search backend: `duckduckgo` or `tavily` |
-| `TAVILY_API_KEY` | — | Required when `SEARCH_PROVIDER=tavily` (backend currently broken, see Scope & limitations) |
+| `TAVILY_API_KEY` | — | Required when `SEARCH_PROVIDER=tavily` |
 | `LANGSMITH_API_KEY` | — | Read into `Settings`; not yet passed to LangChain (see Scope & limitations) |
 | `LANGCHAIN_TRACING_V2` | `false` | Read into `Settings`; not yet passed to LangChain |
 | `LANGCHAIN_PROJECT` | `research-engine` | Read into `Settings`; not yet passed to LangChain |
@@ -132,7 +132,6 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 - **Not evaluated quantitatively yet.** The repository contains no benchmark or evaluation set. The test suite checks control flow and schemas with a mocked LLM, not the content of real reports. Report quality depends on the search provider (DuckDuckGo or Tavily) and on the configured model.
 - **The evaluator scores its own pipeline.** `confidence_score` is produced by the same LLM (`get_llm()`) that wrote the draft, and the router compares it against `MIN_CONFIDENCE_SCORE`. The score has not been validated against human labels; passing the threshold means the evaluator accepted the draft, not that the report is correct.
 - **In-memory state.** `build_graph()` defaults to `MemorySaver`, and `run.py` uses that default, so checkpoints, including a paused human review, are lost when the process exits. `build_graph(checkpointer=...)` accepts a persistent saver, but none is configured.
-- **Tavily backend is broken.** `core/providers.py` imports `TavilySearchResults` from `langchain_tavily`, which `langchain-tavily` 0.2.18 (the version installed from the unpinned `requirements.txt` at the time of writing) does not export, so `SEARCH_PROVIDER=tavily` fails with an `ImportError`. DuckDuckGo is the only working search backend.
 - **No tracing.** `Settings` reads `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2` from `.env`, but no code passes them on to LangChain, which reads them from the process environment. Setting them only in `.env` does not enable tracing.
 
 ---

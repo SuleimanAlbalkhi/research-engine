@@ -44,9 +44,9 @@ def get_search_tool() -> BaseTool:
         return DuckDuckGoSearchRun()
 
     if settings.search_provider == "tavily":
-        from langchain_tavily import TavilySearchResults
-        return TavilySearchResults(
-            api_key=settings.tavily_api_key,
+        from langchain_tavily import TavilySearch
+        return TavilySearch(
+            tavily_api_key=settings.tavily_api_key,
             max_results=5,
         )
 
