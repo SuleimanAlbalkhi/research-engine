@@ -78,3 +78,28 @@ def test_tavily_api_error_counts_as_failed_query(
     # count that as a successful document.
     with pytest.raises(RuntimeError, match="All 1 queries failed"):
         researcher_node({"validated_search_queries": ["q"]})
+
+
+
+def test_ollama_num_gpu_reaches_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_NUM_GPU", "20")
+
+    llm = get_llm()
+
+    assert llm.num_gpu == 20
+    # The value ends up in the options sent with each Ollama chat request.
+    assert llm._chat_params([])["options"]["num_gpu"] == 20
+
+
+def test_ollama_num_gpu_unset_leaves_choice_to_ollama(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no .env here, so only defaults apply
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.delenv("OLLAMA_NUM_GPU", raising=False)
+
+    llm = get_llm()
+
+    assert llm.num_gpu is None
+    assert "num_gpu" not in (llm._chat_params([]).get("options") or {})

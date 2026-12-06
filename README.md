@@ -116,7 +116,7 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 | `LLM_PROVIDER` | `ollama` | LLM backend: `ollama` or `openai` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `OLLAMA_MODEL` | `qwen3.5:4b-q4_K_M` | Model name to pull and serve |
-| `OLLAMA_NUM_GPU` | `0` | Read into `Settings` but currently not passed to `ChatOllama` (no effect) |
+| `OLLAMA_NUM_GPU` | — | Layers offloaded to GPU; unset = Ollama decides, `0` = CPU only |
 | `OPENAI_API_KEY` | — | Required when `LLM_PROVIDER=openai` |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model name |
 | `SEARCH_PROVIDER` | `duckduckgo` | Search backend: `duckduckgo` or `tavily` |

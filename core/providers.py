@@ -20,7 +20,7 @@ def get_llm() -> BaseChatModel:
             model=settings.ollama_model,
             base_url=settings.ollama_base_url,
             temperature=0.1,
-            #num_gpu=settings.ollama_num_gpu,
+            num_gpu=settings.ollama_num_gpu,
         )
 
     if settings.llm_provider == "openai":
