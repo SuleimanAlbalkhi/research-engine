@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urldefrag
 
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.types import interrupt
 
-from core.config import get_settings
 from core.constants import MAX_LOOP_COUNT, MIN_CONFIDENCE_SCORE
-from core.providers import get_llm, get_search_tool
+from core.providers import get_llm, get_search_tool, normalize_search_results
 from core.state import ResearchState
 from schemas.output_schemas import (
+    EvaluatorOutput as EvaluationOutput,
     SearchQueriesOutput,
     SynthesizerOutput as SynthesisOutput,
-    EvaluatorOutput as EvaluationOutput,
 )
 
 logger = logging.getLogger(__name__)
@@ -24,7 +26,6 @@ def planner_node(state: ResearchState) -> dict:
     Reads:  topic, persona, search_depth
     Writes: search_queries
     """
-    settings = get_settings()
     structured_llm = get_llm().with_structured_output(SearchQueriesOutput)
 
     query_count = _queries_for_depth(state["search_depth"])
@@ -64,16 +65,90 @@ def _queries_for_depth(depth: int) -> int:
     mapping = {1: 2, 2: 3, 3: 5, 4: 7, 5: 10}
     return mapping.get(depth, 5)
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import time
+
+def replanner_node(state: ResearchState) -> dict:
+    """
+    Retry path: turns the evaluator's knowledge gaps into new search queries.
+    Queries that were already sent to the search tool are filtered out, so the
+    next researcher pass searches for something new. Runs without human review.
+
+    Reads:   topic, persona, search_depth, knowledge_gaps, feedback, used_queries
+    Writes:  validated_search_queries (empty list → nothing new to search)
+    """
+    structured_llm = get_llm().with_structured_output(SearchQueriesOutput)
+
+    used = state.get("used_queries", [])
+    gaps = state.get("knowledge_gaps") or []
+    gap_text = (
+        "\n".join(f"- {g}" for g in gaps)
+        if gaps
+        else state.get("feedback", "(no specific gaps reported)")
+    )
+    used_text = "\n".join(f"- {q}" for q in used) or "(none)"
+    query_count = _queries_for_depth(state["search_depth"])
+
+    messages = [
+        SystemMessage(content=(
+            f"You are a precise research planner for a {state['persona']}. "
+            f"A first draft has been reviewed and has gaps. Create web search "
+            f"queries that find the missing information."
+        )),
+        HumanMessage(content=(
+            f"Topic: {state['topic']}\n\n"
+            f"## Knowledge gaps to close\n{gap_text}\n\n"
+            f"## Queries already used (do not repeat or rephrase them)\n{used_text}\n\n"
+            f"Generate up to {query_count} new, precise search queries in English, "
+            f"each targeting one of the gaps."
+        )),
+    ]
+
+    try:
+        output: SearchQueriesOutput = structured_llm.invoke(messages)
+    except Exception as e:
+        logger.error("Replanner node failed: %s", e)
+        raise
+
+    new_queries = _filter_new_queries(output.queries, used)
+    logger.info(
+        "Replanner: %d proposed, %d new after removing already used queries: %s",
+        len(output.queries),
+        len(new_queries),
+        new_queries,
+    )
+    return {"validated_search_queries": new_queries}
+
+
+def _query_key(query: str) -> str:
+    """Comparison key for queries: case- and whitespace-insensitive."""
+    return " ".join(query.lower().split())
+
+
+def _filter_new_queries(candidates: list[str], used: list[str]) -> list[str]:
+    """Drops candidates that were already used or repeat within the batch."""
+    seen = {_query_key(q) for q in used}
+    new: list[str] = []
+    for query in candidates:
+        key = _query_key(query)
+        if key and key not in seen:
+            seen.add(key)
+            new.append(query.strip())
+    return new
+
+
+def _url_key(url: str | None) -> str | None:
+    """Comparison key for URLs: no fragment, no trailing slash."""
+    if not url:
+        return None
+    return urldefrag(url.strip())[0].rstrip("/") or None
 
 
 def researcher_node(state: ResearchState) -> dict:
     """
-    Runs validated search queries in parallel and collects raw data.
+    Runs validated search queries in parallel and stores each hit as a document.
+    Hits whose URL is already in retrieved_docs (or earlier in this pass) are skipped.
 
-    Reads:   validated_search_queries
-    Writes: retrieved_docs  ← Reducer accumulates over loop iterations
+    Reads:   validated_search_queries, retrieved_docs
+    Writes:  retrieved_docs (new hits only), used_queries  ← both appended by reducers
     """
     queries = state["validated_search_queries"]
     search_tool = get_search_tool()
@@ -86,50 +161,53 @@ def researcher_node(state: ResearchState) -> dict:
 
     def _search_one(query: str) -> dict:
         """Runs a single search. Errors are isolated – never propagated."""
-        start = time.perf_counter()
         try:
-            content = search_tool.invoke(query)
-            return {
-                "query": query,
-                "content": content,
-                "duration_ms": round((time.perf_counter() - start) * 1000),
-                "error": None,
-            }
+            raw = search_tool.invoke(query)
+            # Some tools (e.g. TavilySearch) report API errors as {"error": ...}
+            # instead of raising; treat that as a failed query.
+            if isinstance(raw, dict) and raw.get("error"):
+                raise RuntimeError(str(raw["error"]))
+            return {"query": query, "hits": normalize_search_results(raw), "error": None}
         except Exception as e:
             logger.warning("Query failed: '%s' → %s", query, e)
-            return {
-                "query": query,
-                "content": "",
-                "duration_ms": None,
-                "error": str(e),
-            }
-
-    results: list[dict] = []
+            return {"query": query, "hits": [], "error": str(e)}
 
     # max_workers=5: suitable for 2–10 queries; more threads offer
     # no benefit for I/O-bound tasks and only increase overhead.
+    # executor.map keeps query order, so de-duplication is deterministic.
     with ThreadPoolExecutor(max_workers=5) as executor:
-        futures = {executor.submit(_search_one, q): q for q in queries}
-        for future in as_completed(futures):
-            results.append(future.result())
+        results = list(executor.map(_search_one, queries))
 
-    valid_docs = [r for r in results if r["error"] is None and r["content"]]
-
-    if not valid_docs:
+    successful = [r for r in results if r["error"] is None and r["hits"]]
+    if not successful:
         raise RuntimeError(
-            f"All {len(queries)} queries failed. "
+            f"All {len(queries)} queries failed or returned no results. "
             "Check your network connection or switch the search provider."
         )
 
+    seen = {_url_key(d.get("url")) for d in state.get("retrieved_docs", [])} - {None}
+    new_docs: list[dict] = []
+    duplicates = 0
+    for result in successful:
+        for hit in result["hits"]:
+            key = _url_key(hit["url"])
+            if key is not None and key in seen:
+                duplicates += 1
+                continue
+            if key is not None:
+                seen.add(key)
+            new_docs.append({"query": result["query"], **hit})
+
     logger.info(
-        "%d/%d queries successful. Reducer appends docs to existing ones.",
-        len(valid_docs),
+        "%d/%d queries successful: %d new documents, %d already-known URLs skipped.",
+        len(successful),
         len(queries),
+        len(new_docs),
+        duplicates,
     )
 
-    # No overwriting – the reducer in ResearchState handles the append.
-    return {"retrieved_docs": valid_docs}
-
+    # No overwriting – the reducers in ResearchState handle the append.
+    return {"retrieved_docs": new_docs, "used_queries": list(queries)}
 
 
 def synthesizer_node(state: ResearchState) -> dict:
@@ -138,6 +216,9 @@ def synthesizer_node(state: ResearchState) -> dict:
 
     Reads:   retrieved_docs, topic, persona, output_format, feedback (optional)
     Writes:  draft (Markdown string), sources (List[dict])
+
+    Only URLs that the researcher actually retrieved are kept in sources and
+    section references, each URL once.
     """
     structured_llm = get_llm().with_structured_output(SynthesisOutput)
 
@@ -180,6 +261,11 @@ def synthesizer_node(state: ResearchState) -> dict:
     try:
         output: SynthesisOutput = structured_llm.invoke(messages)
 
+        known_urls = {
+            _url_key(d.get("url")) for d in state.get("retrieved_docs", [])
+        } - {None}
+        output = _restrict_to_known_urls(output, known_urls)
+
         draft = _build_draft_markdown(
             topic=state["topic"],
             persona=state["persona"],
@@ -220,7 +306,9 @@ def _format_docs_for_prompt(docs: list[dict], max_chars: int = 12_000) -> str:
 
     for i, doc in enumerate(reversed(docs), start=1):
         block = (
-            f"[{i}] Query: {doc.get('query', 'N/A')}\n"
+            f"[{i}] {doc.get('title') or 'Untitled'}\n"
+            f"    URL: {doc.get('url') or 'N/A'}\n"
+            f"    Query: {doc.get('query', 'N/A')}\n"
             f"    Content: {doc.get('content', '')}\n"
         )
         if total + len(block) > max_chars:
@@ -230,6 +318,38 @@ def _format_docs_for_prompt(docs: list[dict], max_chars: int = 12_000) -> str:
         total += len(block)
 
     return "\n".join(lines)
+
+
+def _restrict_to_known_urls(output: SynthesisOutput, known: set[str]) -> SynthesisOutput:
+    """Removes URLs the researcher never retrieved and repeated URLs."""
+
+    def _unique_known(urls: list[str]) -> list[str]:
+        seen: set[str] = set()
+        kept: list[str] = []
+        for url in urls:
+            key = _url_key(url)
+            if key in known and key not in seen:
+                seen.add(key)
+                kept.append(url)
+        return kept
+
+    seen_sources: set[str] = set()
+    sources = []
+    for src in output.sources:
+        key = _url_key(src.url)
+        if key in known and key not in seen_sources:
+            seen_sources.add(key)
+            sources.append(src)
+
+    dropped = len(output.sources) - len(sources)
+    if dropped:
+        logger.info("Synthesizer: dropped %d unknown or repeated source URLs.", dropped)
+
+    sections = [
+        section.model_copy(update={"source_urls": _unique_known(section.source_urls)})
+        for section in output.sections
+    ]
+    return output.model_copy(update={"sources": sources, "sections": sections})
 
 
 def _build_draft_markdown(
@@ -266,7 +386,7 @@ def evaluator_node(state: ResearchState) -> dict:
     Evaluates draft quality and decides between retry or finalization.
 
     Reads:   draft, sources, topic, persona, search_depth, loop_count
-    Writes:  confidence_score, feedback, loop_count (incremented)
+    Writes:  confidence_score, feedback, knowledge_gaps, loop_count (incremented)
     """
     current_loop = state.get("loop_count", 0)
     new_loop_count = current_loop + 1
@@ -283,12 +403,13 @@ def evaluator_node(state: ResearchState) -> dict:
             "loop_count": new_loop_count,
             "confidence_score": 0.5,
             "feedback": "Loop limit exceeded. Report will be finalized with current state.",
+            "knowledge_gaps": [],
         }
 
     structured_llm = get_llm().with_structured_output(EvaluationOutput)
 
     source_count = len(state.get("sources", []))
-    section_count = state.get("draft", "").count("\n## ") 
+    section_count = state.get("draft", "").count("\n## ")
 
     messages = [
         SystemMessage(content=(
@@ -303,7 +424,9 @@ def evaluator_node(state: ResearchState) -> dict:
             f"3. Structure: Are {section_count} sections sufficient "
             f"   for depth {state['search_depth']}/5?\n"
             f"4. Coherence: Are key findings supported by the report content?\n\n"
-            f"Be critical. A score >= 0.7 means: ready for publication."
+            f"Be critical. A score >= {MIN_CONFIDENCE_SCORE} means: ready for publication.\n\n"
+            f"In knowledge_gaps, list up to 5 concrete facts or aspects that are missing "
+            f"and that additional web searches could find. Keep each gap short."
         )),
         HumanMessage(content=(
             f"Topic: {state['topic']}\n\n"
@@ -328,6 +451,7 @@ def evaluator_node(state: ResearchState) -> dict:
         return {
             "confidence_score": output.confidence_score,
             "feedback": _build_feedback(output),
+            "knowledge_gaps": output.knowledge_gaps,
             "loop_count": new_loop_count,
         }
 
@@ -348,7 +472,13 @@ def _build_feedback(output: EvaluationOutput) -> str:
         for suggestion in output.improvement_suggestions:
             lines.append(f"- {suggestion}")
 
+    if output.knowledge_gaps:
+        lines.append("\nKnowledge gaps:")
+        for gap in output.knowledge_gaps:
+            lines.append(f"- {gap}")
+
     return "\n".join(lines)
+
 
 def finalizer_node(state: ResearchState) -> dict:
     """
@@ -375,18 +505,21 @@ def finalizer_node(state: ResearchState) -> dict:
 
     return {"final_report": final_report}
 
-from langgraph.types import interrupt
-
 
 def human_review_node(state: ResearchState) -> dict:
     """
-    HITL breakpoint: pauses the graph and hands queries to the UI.
-    Resumes once the user has validated the queries in Streamlit.
+    HITL breakpoint: pauses the graph via interrupt() and hands the planner's
+    queries to the caller (in run.py: printed to the terminal, where the user
+    approves them with Enter or types comma-separated replacements).
+    The graph resumes when the caller invokes it again with
+    Command(resume={"validated_search_queries": [...]}) on the same thread_id.
+    If the resume payload lacks that key, the planner's queries are used.
 
     Reads:   search_queries
     Writes:  validated_search_queries
     """
-    # interrupt() pauses here. The dict payload is visible to the UI.
+    # interrupt() pauses here. The dict payload is returned to the caller
+    # under "__interrupt__".
     # graph.invoke(Command(resume={...}), config) resumes the graph.
     approved: dict = interrupt({
         "search_queries": state["search_queries"],

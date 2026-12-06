@@ -3,7 +3,7 @@ langchain-core
 langchain-community
 langchain-ollama
 langchain-openai
-langchain-tavily
+langchain-tavily==0.2.18
 ddgs
 pydantic
 pydantic-settings
