@@ -2,6 +2,8 @@
 
 A LangGraph agent that transforms a topic into a sourced research report — with human query approval, parallel web search, and a scored self-correction loop.
 
+**Suleiman Albalkhi** · AI Engineering & Process Automation
+
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-latest-green) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
 ---
