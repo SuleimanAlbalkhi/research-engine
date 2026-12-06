@@ -5,6 +5,7 @@ import logging
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from core.config import configure_tracing
 from core.constants import MAX_LOOP_COUNT, MIN_CONFIDENCE_SCORE
 from core.nodes import (
     evaluator_node,
@@ -52,6 +53,8 @@ def build_graph(checkpointer: object | None = None) -> StateGraph:
                       Default: MemorySaver (in-memory, for development).
                       Production: SqliteSaver or PostgresSaver.
     """
+    configure_tracing()
+
     builder = StateGraph(ResearchState)
 
     # ── Register nodes ────────────────────────────────────────────────────────

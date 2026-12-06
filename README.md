@@ -121,9 +121,23 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model name |
 | `SEARCH_PROVIDER` | `duckduckgo` | Search backend: `duckduckgo` or `tavily` |
 | `TAVILY_API_KEY` | — | Required when `SEARCH_PROVIDER=tavily` |
-| `LANGSMITH_API_KEY` | — | Read into `Settings`; not yet passed to LangChain (see Scope & limitations) |
-| `LANGCHAIN_TRACING_V2` | `false` | Read into `Settings`; not yet passed to LangChain |
-| `LANGCHAIN_PROJECT` | `research-engine` | Read into `Settings`; not yet passed to LangChain |
+| `LANGSMITH_API_KEY` | — | Optional — LangSmith API key; tracing needs this *and* the flag below |
+| `LANGCHAIN_TRACING_V2` | `false` | Set `true` to enable tracing (only takes effect with an API key) |
+| `LANGCHAIN_PROJECT` | `research-engine` | LangSmith project name |
+
+---
+
+## Tracing (optional)
+
+Tracing with LangSmith is opt-in. Set both values in `.env`:
+
+```bash
+LANGCHAIN_TRACING_V2=true
+LANGSMITH_API_KEY=lsv2-...
+LANGCHAIN_PROJECT=research-engine   # optional
+```
+
+pydantic-settings loads `.env` into the `Settings` object only, so `build_graph()` calls `configure_tracing()` (`core/config.py`), which copies these values into the process environment where LangChain reads them. Without an API key, tracing stays off even if the flag is set, and nothing is sent to LangSmith; the test suite checks that a full graph run in that case opens no network connection.
 
 ---
 
@@ -132,13 +146,12 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 - **Not evaluated quantitatively yet.** The repository contains no benchmark or evaluation set. The test suite checks control flow and schemas with a mocked LLM, not the content of real reports. Report quality depends on the search provider (DuckDuckGo or Tavily) and on the configured model.
 - **The evaluator scores its own pipeline.** `confidence_score` is produced by the same LLM (`get_llm()`) that wrote the draft, and the router compares it against `MIN_CONFIDENCE_SCORE`. The score has not been validated against human labels; passing the threshold means the evaluator accepted the draft, not that the report is correct.
 - **In-memory state.** `build_graph()` defaults to `MemorySaver`, and `run.py` uses that default, so checkpoints, including a paused human review, are lost when the process exits. `build_graph(checkpointer=...)` accepts a persistent saver, but none is configured.
-- **No tracing.** `Settings` reads `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2` from `.env`, but no code passes them on to LangChain, which reads them from the process environment. Setting them only in `.env` does not enable tracing.
 
 ---
 
 ## What I'd do differently at scale
 
-- Wire up LangSmith tracing: `Settings` already reads `LANGCHAIN_TRACING_V2` and `LANGSMITH_API_KEY`, but they still need to be exported to the process environment; tracing is the fastest way to debug prompt regressions and score drift across runs.
+- Turn LangSmith tracing on for every production run (it is opt-in today, see Tracing) and add evaluations on the traced runs; it is the fastest way to debug prompt regressions and score drift across runs.
 - Replace `MemorySaver` with `PostgresSaver` so graph state survives restarts and multiple workers can share checkpoints without contention.
 - Rewrite the researcher node with `asyncio` and an async search client — the current `ThreadPoolExecutor` works but carries thread overhead that async I/O avoids entirely.
 - Expose `MIN_CONFIDENCE_SCORE` and `MAX_LOOP_COUNT` as runtime config rather than compile-time constants, so quality thresholds can be tuned per-use-case without a code change.
