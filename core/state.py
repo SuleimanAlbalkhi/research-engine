@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import operator 
-from typing import Annotated, List
+import operator
+from typing import Annotated
+
 from typing_extensions import NotRequired, TypedDict
+
 
 class ResearchState(TypedDict):
     """
@@ -18,17 +20,17 @@ class ResearchState(TypedDict):
     output_format: str
 
     # Planner Node
-    search_queries: NotRequired[List[str]]
-    validated_search_queries: NotRequired[List[str]]
+    search_queries: NotRequired[list[str]]
+    validated_search_queries: NotRequired[list[str]]
 
     # Researcher Node
     # Reducer: `operator.add` appends new documents instead of replacing them.
     # Important for the self-correction loop – documents accumulate.
-    retrieved_docs: NotRequired[Annotated[List[dict], operator.add]]
+    retrieved_docs: NotRequired[Annotated[list[dict], operator.add]]
 
     # Synthesizer Node
     draft: NotRequired[str]
-    sources: NotRequired[List[dict]] # JSON source directory from retrieved_docs 
+    sources: NotRequired[list[dict]] # JSON source directory from retrieved_docs 
 
     # Evaluater Node
     confidence_score: NotRequired[float]

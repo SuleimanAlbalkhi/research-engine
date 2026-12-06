@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator
 
+
 # Atomic building blocks
 class SourceDocument(BaseModel):
     """Represents a single researched source."""

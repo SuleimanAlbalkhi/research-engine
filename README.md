@@ -4,7 +4,7 @@ A LangGraph agent that transforms a topic into a sourced research report — wit
 
 **Suleiman Albalkhi** · AI Engineering & Process Automation
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-latest-green) ![License](https://img.shields.io/badge/License-MIT-yellow)
+[![CI](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/SuleimanAlbalkhi/research-engine/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-latest-green) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
 ---
 
@@ -45,7 +45,9 @@ Two design decisions worth noting. `retrieved_docs` in the shared state uses an 
 ```
 research-engine/
 ├── run.py                      # CLI entry point — runs the full pipeline interactively
-├── requirements.txt            # Pinned dependencies
+├── requirements.txt            # Runtime dependencies
+├── requirements-dev.txt        # + pytest, ruff
+├── pyproject.toml              # ruff and pytest configuration
 ├── .env.example                # All supported config variables with defaults
 │
 ├── core/
@@ -56,8 +58,10 @@ research-engine/
 │   ├── config.py               # pydantic-settings Settings class, get_settings() singleton
 │   └── constants.py            # MIN_CONFIDENCE_SCORE and MAX_LOOP_COUNT
 │
-└── schemas/
-    └── output_schemas.py       # Pydantic models for structured LLM outputs
+├── schemas/
+│   └── output_schemas.py       # Pydantic models for structured LLM outputs
+│
+└── tests/                      # pytest suite with mocked LLM and search
 ```
 
 ---
@@ -83,6 +87,18 @@ python run.py
 ```
 
 Run from the repository root so that `core.*` and `schemas.*` imports resolve correctly.
+
+---
+
+## Testing
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+The tests replace the LLM and the search tool with scripted fakes, so they run offline and need neither Ollama nor an API key. They cover the routing after the evaluator (retry below `MIN_CONFIDENCE_SCORE`, stop at `MAX_LOOP_COUNT`), full graph runs through the human-review interrupt, evidence accumulation across retries, isolation of failed search queries, and rejection of malformed LLM outputs by the Pydantic schemas. They do not test the quality of real LLM output. GitHub Actions runs ruff and pytest on every push.
 
 ---
 

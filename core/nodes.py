@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.types import interrupt
 
-from core.config import get_settings
 from core.constants import MAX_LOOP_COUNT, MIN_CONFIDENCE_SCORE
 from core.providers import get_llm, get_search_tool
 from core.state import ResearchState
 from schemas.output_schemas import (
+    EvaluatorOutput as EvaluationOutput,
     SearchQueriesOutput,
     SynthesizerOutput as SynthesisOutput,
-    EvaluatorOutput as EvaluationOutput,
 )
 
 logger = logging.getLogger(__name__)
@@ -24,7 +26,6 @@ def planner_node(state: ResearchState) -> dict:
     Reads:  topic, persona, search_depth
     Writes: search_queries
     """
-    settings = get_settings()
     structured_llm = get_llm().with_structured_output(SearchQueriesOutput)
 
     query_count = _queries_for_depth(state["search_depth"])
@@ -63,9 +64,6 @@ def _queries_for_depth(depth: int) -> int:
     """translates search_depth (1–5) in a concrete Query count."""
     mapping = {1: 2, 2: 3, 3: 5, 4: 7, 5: 10}
     return mapping.get(depth, 5)
-
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import time
 
 
 def researcher_node(state: ResearchState) -> dict:
@@ -303,7 +301,7 @@ def evaluator_node(state: ResearchState) -> dict:
             f"3. Structure: Are {section_count} sections sufficient "
             f"   for depth {state['search_depth']}/5?\n"
             f"4. Coherence: Are key findings supported by the report content?\n\n"
-            f"Be critical. A score >= 0.7 means: ready for publication."
+            f"Be critical. A score >= {MIN_CONFIDENCE_SCORE} means: ready for publication."
         )),
         HumanMessage(content=(
             f"Topic: {state['topic']}\n\n"
@@ -374,8 +372,6 @@ def finalizer_node(state: ResearchState) -> dict:
     )
 
     return {"final_report": final_report}
-
-from langgraph.types import interrupt
 
 
 def human_review_node(state: ResearchState) -> dict:
