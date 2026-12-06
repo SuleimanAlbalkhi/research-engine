@@ -132,6 +132,15 @@ After synthesis, the evaluator scores the draft from 0.0 to 1.0 and writes struc
 
 ---
 
+## Scope & limitations
+
+- **Not evaluated quantitatively yet.** The repository contains no benchmark or evaluation set. The test suite checks control flow and schemas with a mocked LLM, not the content of real reports. Report quality depends on the search provider (DuckDuckGo or Tavily) and on the configured model.
+- **The evaluator scores its own pipeline.** `confidence_score` is produced by the same LLM (`get_llm()`) that wrote the draft, and the router compares it against `MIN_CONFIDENCE_SCORE`. The score has not been validated against human labels; passing the threshold means the evaluator accepted the draft, not that the report is correct.
+- **In-memory state.** `build_graph()` defaults to `MemorySaver`, and `run.py` uses that default, so checkpoints, including a paused human review, are lost when the process exits. `build_graph(checkpointer=...)` accepts a persistent saver, but none is configured.
+- **No tracing.** `Settings` reads `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2` from `.env`, but no code passes them on to LangChain, which reads them from the process environment. Setting them only in `.env` does not enable tracing.
+
+---
+
 ## What I'd do differently at scale
 
 - Enable LangSmith tracing in production — the config already supports it (`LANGCHAIN_TRACING_V2`, `LANGSMITH_API_KEY`); it's the fastest way to debug prompt regressions and score drift across runs.
